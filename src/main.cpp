@@ -1,193 +1,84 @@
 #include <Arduino.h>
 
-// put function declarations here:
-// int myFunction(int, int);
+#include <AccelStepper.h>
 
-// void setup() {
-//   // put your setup code here, to run once:
-//   int result = myFunction(2, 3);
-// }
+// ピン設定
+const int DIR_1 = 13;
+const int STEP_1 = 12; // モーター1（例：後輪）
+const int DIR_2 = 11;
+const int STEP_2 = 10; // モーター2（例：左前輪）
+const int DIR_3 = 9;
+const int STEP_3 = 8; // モーター3（例：右前輪）
 
-// void loop() {
-//   // put your main code here, to run repeatedly:
-// }
+AccelStepper stepper_1(AccelStepper::DRIVER, STEP_1, DIR_1);
+AccelStepper stepper_2(AccelStepper::DRIVER, STEP_2, DIR_2);
+AccelStepper stepper_3(AccelStepper::DRIVER, STEP_3, DIR_3);
 
-// // put function definitions here:
-// int myFunction(int x, int y) {
-//   return x + y;
-// }
+// 動作の順番を管理する変数（ステートマシン）
+int stepState = 0;
 
-// #define TEST 6
-// void setup() {
-//     // put your setup code here, to run once:
-//     pinMode(TEST, OUTPUT);
-// }
-
-// void loop() {
-//     // put your main code here, to run repeatedly:
-//     digitalWrite(TEST, HIGH);
-//     delay(1000);
-//     digitalWrite(TEST, LOW);
-//     delay(1000);
-// }
-// #include <Arduino.h>
-
-// #include <Servo.h>
-// // サーボモーター用の標準設計図（ライブラリ）を読み込む
-
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
-
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-
-// void setup() {
-//     // 起動時に1回だけ実行される設定
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     myServo.write(0); // まず0度の位置に動かす
-//     delay(1000);      // 最初の位置につくまで1秒（1000ミリ秒）待つ
-// }
-
-// void loop() {
-//     // ずっと繰り返されるメインの処理
-
-//     // 0度から180度まで、1度ずつ角度を増やしながら動かす
-//     for (int angle = 0; angle <= 180; angle += 1) {
-//         myServo.write(angle); // 指定した角度へ動かす
-//         // delay(15);            // モーターが物理的に動くための時間を少し待つ
-//     }
-
-//     // 180度から0度まで、1度ずつ角度を減らしながら戻す
-//     for (int angle = 180; angle >= 0; angle -= 1) {
-//         myServo.write(angle);
-//         // delay(15);
-//     }
-// }
-// #define LED_PIN 6
-// #define MEASURE_CYCLE 100
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
-
-// void setup() {
-//     pinMode(LED_PIN, OUTPUT);
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     //     myServo.write(0); // まず0度の位置に動かす
-//     Serial.begin(9600); // 9600という速度でパソコンと通信を開始
-// }
-
-// void loop() {
-//     // 1. アナログ値を1回だけ読み取って、整数型(int)の変数「sensorValue」に入れる
-//     int sensorValue = analogRead(A0);
-
-//     // 2. 変数の中身をパソコンに送信して表示する
-//     Serial.println(sensorValue);
-
-//     // 3. 同じ変数をif文の判定に使う
-//     if (sensorValue > 90) {
-//         digitalWrite(LED_PIN, LOW); // LEDを消灯
-//         myServo.write(180);         // 指定した角度へ動かす
-//     } else {
-//         digitalWrite(LED_PIN, HIGH); // LEDを点灯
-//         myServo.write(0);            // 0度の位置に動かす
-//     }
-
-//     delay(MEASURE_CYCLE); // 測定間隔（重複していたので1つにまとめました）
-// }
-
-// これ以降がサーボです
-// #define LED_PIN 6
-// #define MEASURE_CYCLE 100
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
-
-// void setup() {
-//     pinMode(LED_PIN, OUTPUT);
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     //     myServo.write(0); // まず0度の位置に動かす
-//     Serial.begin(9600); // 9600という速度でパソコンと通信を開始
-// }
-
-// void loop() {
-//     // 1. アナログ値を1回だけ読み取って、整数型(int)の変数「sensorValue」に入れる
-//     int sensorValue = analogRead(A0);
-
-//     // 2. 変数の中身をパソコンに送信して表示する
-//     Serial.println(sensorValue);
-
-//     // 3. 同じ変数をif文の判定に使う
-//     if (sensorValue > 90) {
-//         digitalWrite(LED_PIN, LOW); // LEDを消灯
-//         myServo.write(180);         // 指定した角度へ動かす
-//     } else {
-//         digitalWrite(LED_PIN, HIGH); // LEDを点灯
-//         myServo.write(0);            // 0度の位置に動かす
-//     }
-
-//     delay(MEASURE_CYCLE); // 測定間隔（重複していたので1つにまとめました）
-// }
-
-// ここから音声
-#include "test_LED_servo.h" // 作成した別ファイルを読み込む
-#include <Arduino.h>
-#include <Servo.h>
-
-Servo myServo;
-const int servoPin = 9;
-#define LED_PIN 3
-#define GREEN_PIN 5
-#define BLUE_PIN 6
-const int leds[] = {LED_PIN, GREEN_PIN, BLUE_PIN};
-
-void test_pin_and_servo() {
-    for (size_t i = 0; i < 5; i++) {
-        for (int pin : leds) {
-            digitalWrite(pin, HIGH);
-            delay(100);
-            digitalWrite(pin, LOW);
-        };
-    }
-
-    for (int pin : leds) {
-        digitalWrite(pin, HIGH);
-    }
-    delay(1000);
-
-    for (int pin : leds) {
-        digitalWrite(pin, LOW);
-    }
-    for (int angle = 0; angle <= 180; angle += 60) {
-        myServo.write(angle); // 指定した角度へ動かす
-        delay(200);           // モーターが物理的に動くための時間を少し待つ
-    }
-};
 void setup() {
-    myServo.attach(servoPin);
-
-    // test_pin_and_servo();
-    // delay(500);
-    while (run_startup_test() == false) {
-    }
-
-    myServo.write(90); // 最初は真ん中（90度）で待機
-
-    // パソコンとの通信を開始（スピードは 9600）
-    Serial.begin(9600);
+    stepper_1.setMaxSpeed(4000);
+    stepper_1.setAcceleration(2000);
+    stepper_2.setMaxSpeed(4000);
+    stepper_2.setAcceleration(2000);
+    stepper_3.setMaxSpeed(4000);
+    stepper_3.setAcceleration(2000);
 }
 
 void loop() {
-    // パソコンからデータが届いているか確認
-    if (Serial.available() > 0) {
-        // 届いたデータを1文字読み込む
-        char command = Serial.read();
-        Serial.println(command); // 受け取った文字をパソコンに表示（確認用）);
-        // 文字に応じてサーボの角度を変える
-        if (command == 'R') {
-            myServo.write(0); // 右へ
-        } else if (command == 'L') {
-            myServo.write(180); // 左へ
-        } else if (command == 'C') {
-            myServo.write(90); // 中央へ（確認用）
+    // 3つのモーターがすべて目標位置に到着しているか確認
+    if (stepper_1.distanceToGo() == 0 && stepper_2.distanceToGo() == 0 &&
+        stepper_3.distanceToGo() == 0) {
+
+        delay(500); // 動きの区切りがわかりやすいように0.5秒待つ
+
+        // 状態（stepState）に合わせて次の動作を指示する
+        switch (stepState) {
+        case 0:
+            // ① まっすぐ少し進む
+            // 右方向=0, 前方向=2000, 右回転=0
+            moveOmni(0, 2000, 0);
+            stepState = 1; // 次の状態へ
+            break;
+
+        case 1:
+            // ② 右に少し移動する
+            // 右方向=2000, 前方向=0, 右回転=0
+            moveOmni(2000, 0, 0);
+            stepState = 2; // 次の状態へ
+            break;
+
+        case 2:
+            // ③ 右に90度自転する
+            // 右方向=0, 前方向=0, 右回転=2000 (※90度になるよう値は実機で調整してください)
+            moveOmni(0, 0, 2000);
+            stepState = 0; // ①に戻って繰り返す
+            break;
         }
     }
+
+    // 常にrun()を呼び出してモーターを動かす
+    stepper_1.run();
+    stepper_2.run();
+    stepper_3.run();
+}
+
+// オムニホイールの移動計算関数（相対移動）
+// x: 右方向の移動量, y: 前方向の移動量, w: 右回転の移動量
+void moveOmni(float x, float y, float w) {
+    // 【重要】
+    // 以下の計算式は「モーター1が真後ろ」「モーター2が左前」「モーター3が右前」
+    // に120度間隔で配置されている場合の標準的な比率です。
+    // ※実機のモーター配線や配置によって動く方向が逆になる場合があるため、
+    //   意図しない方向に動く場合は + と - を入れ替えて調整してください。
+
+    float steps_1 = -x + w;
+    float steps_2 = 0.5 * x - 0.866 * y + w;
+    float steps_3 = 0.5 * x + 0.866 * y + w;
+
+    // moveTo(絶対位置)ではなく、move(現在地からの相対位置)を使う
+    stepper_1.move((long)steps_1);
+    stepper_2.move((long)steps_2);
+    stepper_3.move((long)steps_3);
 }
