@@ -2,83 +2,383 @@
 
 #include <AccelStepper.h>
 
-// ピン設定
+namespace {
+
 const int DIR_1 = 13;
-const int STEP_1 = 12; // モーター1（例：後輪）
+const int STEP_1 = 12;
 const int DIR_2 = 11;
-const int STEP_2 = 10; // モーター2（例：左前輪）
+const int STEP_2 = 10;
 const int DIR_3 = 9;
-const int STEP_3 = 8; // モーター3（例：右前輪）
+const int STEP_3 = 8;
+
+const int SENSOR_PINS[] = {A0, A1, A2, A3, A4, A5};
+const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
+const int START_BUTTON_PIN = 2;
+const bool SENSOR_BLACK_HIGH = true;
+const float DISK_RADIUS = 100.0f;
+const float LINE_WIDTH = 20.0f;
+const float MAX_SPEED = 100.0f;
+const float MIN_SPEED = 40.0f;
+const float SPEED_DECAY = 0.7f;
+const float DT_SECONDS = 0.1f;
+const float SPIN_OMEGA = 1.0f;
+const float KP = 0.7f;
+const float KD = 0.0f;
+const float KI = 0.12f;
+const float I_THRESHOLD = 0.0f;
+const float HEADING_BLEND = 0.249f;
+const float FORCE_LEFT_SPEED = 2.0943951f;
+const int LOST_THRESHOLD_STEPS = 15;
+const float SENSOR_ACTIVE_THRESHOLD = 0.5f;
+const float SENSOR_CALIBRATION_MS = 1200.0f;
+const float LINE_DEG_TO_RAD = 3.1415926f / 180.0f;
+const float SENSOR_ANGLES_DEG[] = {30.0f,  90.0f,  150.0f,
+                                   210.0f, 270.0f, 330.0f};
+const float MOTOR_LINEAR_SCALE = 18.0f;
+const float MOTOR_ROTATION_SCALE = 1800.0f;
 
 AccelStepper stepper_1(AccelStepper::DRIVER, STEP_1, DIR_1);
 AccelStepper stepper_2(AccelStepper::DRIVER, STEP_2, DIR_2);
 AccelStepper stepper_3(AccelStepper::DRIVER, STEP_3, DIR_3);
 
-// 動作の順番を管理する変数（ステートマシン）
-int stepState = 0;
+struct Vec2 {
+  float x;
+  float y;
+};
+
+struct ControllerOutput {
+  Vec2 v_local;
+  float omega;
+  bool force_left;
+  float excess_err;
+  float err_integral;
+};
+
+float sensor_min_values[SENSOR_COUNT];
+float sensor_max_values[SENSOR_COUNT];
+
+class OmnibotController {
+public:
+  OmnibotController()
+      : local_heading{0.0f, 1.0f}, latest_front_local{0.0f, DISK_RADIUS},
+        latest_back_local{0.0f, -DISK_RADIUS}, prev_err(0.0f),
+        err_integral(0.0f), front_lost_steps(0) {}
+
+  ControllerOutput update(const int active_sensor_indices[], int active_count,
+                          float dt_seconds) {
+    rotateMemory(-SPIN_OMEGA * dt_seconds);
+
+    Vec2 active_positions[SENSOR_COUNT];
+    int active_position_count = 0;
+    bool front_updated = false;
+
+    for (int i = 0; i < active_count; ++i) {
+      int idx = active_sensor_indices[i];
+      Vec2 sensor_pos = sensorPosition(idx);
+      active_positions[active_position_count++] = sensor_pos;
+
+      if (dot(sensor_pos, local_heading) > 0.0f) {
+        latest_front_local = sensor_pos;
+        front_updated = true;
+      } else {
+        latest_back_local = sensor_pos;
+      }
+    }
+
+    if (front_updated) {
+      front_lost_steps = 0;
+    } else {
+      ++front_lost_steps;
+    }
+
+    Vec2 target_heading = subtract(latest_front_local, latest_back_local);
+    if (length(target_heading) > 0.001f) {
+      target_heading = normalize(target_heading);
+    }
+
+    bool is_force_left = false;
+    if (front_lost_steps >= LOST_THRESHOLD_STEPS) {
+      rotateLocalHeading(FORCE_LEFT_SPEED * dt_seconds);
+      is_force_left = true;
+    } else {
+      local_heading = normalize(add(scale(local_heading, 1.0f - HEADING_BLEND),
+                                    scale(target_heading, HEADING_BLEND)));
+    }
+
+    Vec2 lateral_dir{-local_heading.y, local_heading.x};
+
+    float err_val = prev_err;
+    if (active_position_count > 0) {
+      Vec2 line_center{0.0f, 0.0f};
+      for (int i = 0; i < active_position_count; ++i) {
+        line_center.x += active_positions[i].x;
+        line_center.y += active_positions[i].y;
+      }
+      line_center.x /= static_cast<float>(active_position_count);
+      line_center.y /= static_cast<float>(active_position_count);
+      err_val = dot(line_center, lateral_dir);
+    }
+
+    float excess_err = 0.0f;
+    if (err_val > I_THRESHOLD) {
+      excess_err = err_val - I_THRESHOLD;
+    } else if (err_val < -I_THRESHOLD) {
+      excess_err = err_val + I_THRESHOLD;
+    }
+
+    if (excess_err != 0.0f) {
+      err_integral += excess_err * dt_seconds;
+    } else {
+      err_integral = 0.0f;
+    }
+
+    float d_err_val = (err_val - prev_err) / dt_seconds;
+    prev_err = err_val;
+
+    float correction_speed =
+        (KP * err_val) + (KI * err_integral) + (KD * d_err_val);
+
+    float dynamic_speed = MAX_SPEED - (SPEED_DECAY * fabsf(err_val));
+    if (dynamic_speed < MIN_SPEED) {
+      dynamic_speed = MIN_SPEED;
+    }
+
+    Vec2 v_forward = scale(local_heading, dynamic_speed);
+    Vec2 v_lateral = scale(lateral_dir, correction_speed);
+    Vec2 v_local = add(v_forward, v_lateral);
+
+    ControllerOutput output;
+    output.v_local = v_local;
+    output.omega = SPIN_OMEGA;
+    output.force_left = is_force_left;
+    output.excess_err = excess_err;
+    output.err_integral = err_integral;
+    return output;
+  }
+
+private:
+  Vec2 local_heading;
+  Vec2 latest_front_local;
+  Vec2 latest_back_local;
+  float prev_err;
+  float err_integral;
+  int front_lost_steps;
+
+  static Vec2 add(Vec2 a, Vec2 b) { return Vec2{a.x + b.x, a.y + b.y}; }
+  static Vec2 subtract(Vec2 a, Vec2 b) { return Vec2{a.x - b.x, a.y - b.y}; }
+  static Vec2 scale(Vec2 v, float s) { return Vec2{v.x * s, v.y * s}; }
+  static float dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
+  static float length(Vec2 v) { return sqrtf(v.x * v.x + v.y * v.y); }
+
+  static Vec2 normalize(Vec2 v) {
+    float len = length(v);
+    if (len <= 0.001f) {
+      return Vec2{0.0f, 1.0f};
+    }
+    return Vec2{v.x / len, v.y / len};
+  }
+
+  static Vec2 rotateVec(Vec2 v, float angle_rad) {
+    float c = cosf(angle_rad);
+    float s = sinf(angle_rad);
+    return Vec2{v.x * c - v.y * s, v.x * s + v.y * c};
+  }
+
+  static Vec2 sensorPosition(int index) {
+    float angle_rad = SENSOR_ANGLES_DEG[index] * LINE_DEG_TO_RAD;
+    return Vec2{DISK_RADIUS * cosf(angle_rad), DISK_RADIUS * sinf(angle_rad)};
+  }
+
+  void rotateMemory(float angle_rad) {
+    local_heading = rotateVec(local_heading, angle_rad);
+    latest_front_local = rotateVec(latest_front_local, angle_rad);
+    latest_back_local = rotateVec(latest_back_local, angle_rad);
+  }
+
+  void rotateLocalHeading(float angle_rad) {
+    local_heading = rotateVec(local_heading, angle_rad);
+    local_heading = normalize(local_heading);
+  }
+};
+
+OmnibotController robot;
+unsigned long last_control_ms = 0;
+unsigned long last_serial_ms = 0;
+
+float clampFloat(float value, float min_value, float max_value) {
+  if (value < min_value) {
+    return min_value;
+  }
+  if (value > max_value) {
+    return max_value;
+  }
+
+  return value;
+}
+
+void stopMotors() {
+  stepper_1.setSpeed(0.0f);
+  stepper_2.setSpeed(0.0f);
+  stepper_3.setSpeed(0.0f);
+}
+
+float readNormalizedSensor(int index) {
+  int raw = analogRead(SENSOR_PINS[index]);
+  float min_value = sensor_min_values[index];
+  float max_value = sensor_max_values[index];
+
+  float normalized = 0.0f;
+  if (max_value > min_value + 1.0f) {
+    normalized =
+        (static_cast<float>(raw) - min_value) / (max_value - min_value);
+  }
+
+  normalized = clampFloat(normalized, 0.0f, 1.0f);
+  if (!SENSOR_BLACK_HIGH) {
+    normalized = 1.0f - normalized;
+  }
+  return normalized;
+}
+
+void calibrateSensors() {
+  for (int i = 0; i < SENSOR_COUNT; ++i) {
+    sensor_min_values[i] = 1023.0f;
+    sensor_max_values[i] = 0.0f;
+  }
+
+  unsigned long start_time = millis();
+  while (millis() - start_time < SENSOR_CALIBRATION_MS) {
+    for (int i = 0; i < SENSOR_COUNT; ++i) {
+      int raw = analogRead(SENSOR_PINS[i]);
+      if (raw < sensor_min_values[i]) {
+        sensor_min_values[i] = static_cast<float>(raw);
+      }
+      if (raw > sensor_max_values[i]) {
+        sensor_max_values[i] = static_cast<float>(raw);
+      }
+    }
+    delay(2);
+  }
+
+  for (int i = 0; i < SENSOR_COUNT; ++i) {
+    if (sensor_max_values[i] < sensor_min_values[i] + 50.0f) {
+      sensor_max_values[i] = sensor_min_values[i] + 50.0f;
+    }
+  }
+}
+
+int readActiveSensors(float sensor_values[], int active_sensor_indices[]) {
+  int active_count = 0;
+
+  for (int i = 0; i < SENSOR_COUNT; ++i) {
+    sensor_values[i] = readNormalizedSensor(i);
+    if (sensor_values[i] >= SENSOR_ACTIVE_THRESHOLD) {
+      active_sensor_indices[active_count++] = i;
+    }
+  }
+
+  return active_count;
+}
+
+void moveOmni(float x, float y, float w) {
+  float motor_x = x * MOTOR_LINEAR_SCALE;
+  float motor_y = y * MOTOR_LINEAR_SCALE;
+  float motor_w = w * MOTOR_ROTATION_SCALE;
+
+  float speed_1 = -motor_x + motor_w;
+  float speed_2 = 0.5f * motor_x - 0.866f * motor_y + motor_w;
+  float speed_3 = 0.5f * motor_x + 0.866f * motor_y + motor_w;
+
+  stepper_1.setSpeed(speed_1);
+  stepper_2.setSpeed(speed_2);
+  stepper_3.setSpeed(speed_3);
+}
+
+} // namespace
 
 void setup() {
-    stepper_1.setMaxSpeed(4000);
-    stepper_1.setAcceleration(2000);
-    stepper_2.setMaxSpeed(4000);
-    stepper_2.setAcceleration(2000);
-    stepper_3.setMaxSpeed(4000);
-    stepper_3.setAcceleration(2000);
+  Serial.begin(115200);
+
+  for (int i = 0; i < SENSOR_COUNT; ++i) {
+    pinMode(SENSOR_PINS[i], INPUT);
+  }
+  pinMode(START_BUTTON_PIN, INPUT_PULLUP);
+
+  stepper_1.setMaxSpeed(4000);
+  stepper_1.setAcceleration(2000);
+  stepper_2.setMaxSpeed(4000);
+  stepper_2.setAcceleration(2000);
+  stepper_3.setMaxSpeed(4000);
+  stepper_3.setAcceleration(2000);
+
+  stopMotors();
+
+  calibrateSensors();
+
+  Serial.println(F("Press the start button to begin."));
+  while (digitalRead(START_BUTTON_PIN) == HIGH) {
+    stopMotors();
+    delay(10);
+  }
+  delay(50);
+  while (digitalRead(START_BUTTON_PIN) == LOW) {
+    delay(10);
+  }
+
+  last_control_ms = millis();
+  last_serial_ms = millis();
+
+  Serial.println(F("Line trace controller ready"));
 }
 
 void loop() {
-    // 3つのモーターがすべて目標位置に到着しているか確認
-    if (stepper_1.distanceToGo() == 0 && stepper_2.distanceToGo() == 0 &&
-        stepper_3.distanceToGo() == 0) {
+  unsigned long now_ms = millis();
+  while (now_ms - last_control_ms >= 100) {
+    float sensor_values[SENSOR_COUNT];
+    int active_sensor_indices[SENSOR_COUNT];
+    int active_count = readActiveSensors(sensor_values, active_sensor_indices);
 
-        delay(500); // 動きの区切りがわかりやすいように0.5秒待つ
+    ControllerOutput output =
+        robot.update(active_sensor_indices, active_count, DT_SECONDS);
 
-        // 状態（stepState）に合わせて次の動作を指示する
-        switch (stepState) {
-        case 0:
-            // ① まっすぐ少し進む
-            // 右方向=0, 前方向=2000, 右回転=0
-            moveOmni(0, 2000, 0);
-            stepState = 1; // 次の状態へ
-            break;
+    moveOmni(output.v_local.x, output.v_local.y, output.omega);
 
-        case 1:
-            // ② 右に少し移動する
-            // 右方向=2000, 前方向=0, 右回転=0
-            moveOmni(2000, 0, 0);
-            stepState = 2; // 次の状態へ
-            break;
-
-        case 2:
-            // ③ 右に90度自転する
-            // 右方向=0, 前方向=0, 右回転=2000 (※90度になるよう値は実機で調整してください)
-            moveOmni(0, 0, 2000);
-            stepState = 0; // ①に戻って繰り返す
-            break;
-        }
+    if (output.force_left) {
+      Serial.println(F("FORCE LEFT!"));
     }
 
-    // 常にrun()を呼び出してモーターを動かす
-    stepper_1.run();
-    stepper_2.run();
-    stepper_3.run();
-}
+    if (output.excess_err != 0.0f) {
+      Serial.print(F("I-Control: "));
+      Serial.println(output.err_integral, 1);
+    }
 
-// オムニホイールの移動計算関数（相対移動）
-// x: 右方向の移動量, y: 前方向の移動量, w: 右回転の移動量
-void moveOmni(float x, float y, float w) {
-    // 【重要】
-    // 以下の計算式は「モーター1が真後ろ」「モーター2が左前」「モーター3が右前」
-    // に120度間隔で配置されている場合の標準的な比率です。
-    // ※実機のモーター配線や配置によって動く方向が逆になる場合があるため、
-    //   意図しない方向に動く場合は + と - を入れ替えて調整してください。
+    last_control_ms += 100;
+  }
 
-    float steps_1 = -x + w;
-    float steps_2 = 0.5 * x - 0.866 * y + w;
-    float steps_3 = 0.5 * x + 0.866 * y + w;
+  stepper_1.runSpeed();
+  stepper_2.runSpeed();
+  stepper_3.runSpeed();
 
-    // moveTo(絶対位置)ではなく、move(現在地からの相対位置)を使う
-    stepper_1.move((long)steps_1);
-    stepper_2.move((long)steps_2);
-    stepper_3.move((long)steps_3);
+  if (now_ms - last_serial_ms >= 100) {
+    float sensor_values[SENSOR_COUNT];
+    int active_sensor_indices[SENSOR_COUNT];
+    int active_count = readActiveSensors(sensor_values, active_sensor_indices);
+
+    Serial.print(F("active="));
+    Serial.print(active_count);
+    Serial.print(F(" s0="));
+    Serial.print(sensor_values[0], 2);
+    Serial.print(F(" s1="));
+    Serial.print(sensor_values[1], 2);
+    Serial.print(F(" s2="));
+    Serial.print(sensor_values[2], 2);
+    Serial.print(F(" s3="));
+    Serial.print(sensor_values[3], 2);
+    Serial.print(F(" s4="));
+    Serial.print(sensor_values[4], 2);
+    Serial.print(F(" s5="));
+    Serial.println(sensor_values[5], 2);
+
+    last_serial_ms = now_ms;
+  }
 }
