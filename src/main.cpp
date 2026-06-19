@@ -1,5 +1,4 @@
 #include <Arduino.h>
-
 #include <AccelStepper.h>
 
 namespace {
@@ -14,28 +13,47 @@ const int STEP_3 = 8;
 const int SENSOR_PINS[] = {A0, A1, A2, A3, A4, A5};
 const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
 const int START_BUTTON_PIN = 2;
-const bool SENSOR_BLACK_HIGH = true;
-const float DISK_RADIUS = 100.0f;
+
+// 明るいほど値が高く、ラインが黒色（暗い）ため、黒で反応させる場合はfalse
+const bool SENSOR_BLACK_HIGH = false; 
+
+// --- 機体パラメータ ---
+const float SENSOR_RADIUS = 70.0f;     // センサーの配置半径 (mm)
+const float WHEEL_DISTANCE = 120.0f;   // オムニホイールの中心からの距離 (mm)
 const float LINE_WIDTH = 20.0f;
+
+// --- 速度・PIDパラメータ ---
 const float MAX_SPEED = 100.0f;
 const float MIN_SPEED = 40.0f;
-const float SPEED_DECAY = 0.7f;
-const float DT_SECONDS = 0.1f;
-const float SPIN_OMEGA = 1.0f;
+
+// 追従制御用PID
 const float KP = 0.7f;
-const float KD = 0.0f;
 const float KI = 0.12f;
+const float KD = 0.0f;
 const float I_THRESHOLD = 0.0f;
+
+// 減速制御用PID (絶対ズレ量に対するPID)
+const float SPEED_KP = 0.05f;
+const float SPEED_KI = 0.0f;
+const float SPEED_KD = 0.02f;
+
+const float DT_SECONDS = 0.01f;
+const float SPIN_OMEGA = 3.0f; // Python側の設定に合わせました
 const float HEADING_BLEND = 0.249f;
-const float FORCE_LEFT_SPEED = 2.0943951f;
-const int LOST_THRESHOLD_STEPS = 15;
+const float FORCE_LEFT_SPEED = 2.0943951f; // 120度
+const int LOST_THRESHOLD_STEPS = 10;       // Python側 math.pi / (SPIN_OMEGA * DT) に近似
+
 const float SENSOR_ACTIVE_THRESHOLD = 0.5f;
 const float SENSOR_CALIBRATION_MS = 1200.0f;
 const float LINE_DEG_TO_RAD = 3.1415926f / 180.0f;
-const float SENSOR_ANGLES_DEG[] = {30.0f,  90.0f,  150.0f,
-                                   210.0f, 270.0f, 330.0f};
+
+// センサーの配置角度 (12時=Y軸+, 3時=X軸+)
+// 1時(60度), 3時(0度), 5時(300度), 7時(240度), 9時(180度), 11時(120度)
+const float SENSOR_ANGLES_DEG[] = {60.0f, 0.0f, 300.0f, 240.0f, 180.0f, 120.0f};
+
 const float MOTOR_LINEAR_SCALE = 18.0f;
-const float MOTOR_ROTATION_SCALE = 1800.0f;
+// 回転成分のスケールは L * MOTOR_LINEAR_SCALE となるよう自動計算
+const float MOTOR_ROTATION_SCALE = WHEEL_DISTANCE * MOTOR_LINEAR_SCALE; 
 
 AccelStepper stepper_1(AccelStepper::DRIVER, STEP_1, DIR_1);
 AccelStepper stepper_2(AccelStepper::DRIVER, STEP_2, DIR_2);
@@ -52,6 +70,7 @@ struct ControllerOutput {
   bool force_left;
   float excess_err;
   float err_integral;
+  float dynamic_speed;
 };
 
 float sensor_min_values[SENSOR_COUNT];
@@ -60,14 +79,16 @@ float sensor_max_values[SENSOR_COUNT];
 class OmnibotController {
 public:
   OmnibotController()
-      : local_heading{0.0f, 1.0f}, latest_front_local{0.0f, DISK_RADIUS},
-        latest_back_local{0.0f, -DISK_RADIUS}, prev_err(0.0f),
-        err_integral(0.0f), front_lost_steps(0) {}
+      : local_heading{0.0f, 1.0f}, latest_front_local{0.0f, SENSOR_RADIUS},
+        latest_back_local{0.0f, -SENSOR_RADIUS}, prev_err(0.0f),
+        err_integral(0.0f), prev_abs_err(0.0f), abs_err_integral(0.0f), front_lost_steps(0) {}
 
   ControllerOutput update(const int active_sensor_indices[], int active_count,
                           float dt_seconds) {
+    // 1. 記憶の逆回転
     rotateMemory(-SPIN_OMEGA * dt_seconds);
 
+    // 2. センサー情報の処理
     Vec2 active_positions[SENSOR_COUNT];
     int active_position_count = 0;
     bool front_updated = false;
@@ -91,6 +112,7 @@ public:
       ++front_lost_steps;
     }
 
+    // 3. 進行方向の更新
     Vec2 target_heading = subtract(latest_front_local, latest_back_local);
     if (length(target_heading) > 0.001f) {
       target_heading = normalize(target_heading);
@@ -105,6 +127,7 @@ public:
                                     scale(target_heading, HEADING_BLEND)));
     }
 
+    // 4. 横ズレに対するPID制御
     Vec2 lateral_dir{-local_heading.y, local_heading.x};
 
     float err_val = prev_err;
@@ -138,8 +161,22 @@ public:
     float correction_speed =
         (KP * err_val) + (KI * err_integral) + (KD * d_err_val);
 
-    float dynamic_speed = MAX_SPEED - (SPEED_DECAY * fabsf(err_val));
-    if (dynamic_speed < MIN_SPEED) {
+    // ==========================================
+    // 5. 減速のPID制御 (Pythonからの移植)
+    // ==========================================
+    float abs_err = fabsf(err_val);
+    abs_err_integral += abs_err * dt_seconds;
+    float d_abs_err = (abs_err - prev_abs_err) / dt_seconds;
+    prev_abs_err = abs_err;
+
+    // ズレの絶対値に対するPIDで「減速量」を算出
+    float speed_reduction = (SPEED_KP * abs_err) + (SPEED_KI * abs_err_integral) + (SPEED_KD * d_abs_err);
+
+    // 最高速から減速量を引く
+    float dynamic_speed = MAX_SPEED - speed_reduction;
+    if (dynamic_speed > MAX_SPEED) {
+      dynamic_speed = MAX_SPEED;
+    } else if (dynamic_speed < MIN_SPEED) {
       dynamic_speed = MIN_SPEED;
     }
 
@@ -153,6 +190,7 @@ public:
     output.force_left = is_force_left;
     output.excess_err = excess_err;
     output.err_integral = err_integral;
+    output.dynamic_speed = dynamic_speed;
     return output;
   }
 
@@ -162,6 +200,11 @@ private:
   Vec2 latest_back_local;
   float prev_err;
   float err_integral;
+  
+  // 減速PID用の変数
+  float prev_abs_err;
+  float abs_err_integral;
+  
   int front_lost_steps;
 
   static Vec2 add(Vec2 a, Vec2 b) { return Vec2{a.x + b.x, a.y + b.y}; }
@@ -186,7 +229,7 @@ private:
 
   static Vec2 sensorPosition(int index) {
     float angle_rad = SENSOR_ANGLES_DEG[index] * LINE_DEG_TO_RAD;
-    return Vec2{DISK_RADIUS * cosf(angle_rad), DISK_RADIUS * sinf(angle_rad)};
+    return Vec2{SENSOR_RADIUS * cosf(angle_rad), SENSOR_RADIUS * sinf(angle_rad)};
   }
 
   void rotateMemory(float angle_rad) {
@@ -206,13 +249,8 @@ unsigned long last_control_ms = 0;
 unsigned long last_serial_ms = 0;
 
 float clampFloat(float value, float min_value, float max_value) {
-  if (value < min_value) {
-    return min_value;
-  }
-  if (value > max_value) {
-    return max_value;
-  }
-
+  if (value < min_value) return min_value;
+  if (value > max_value) return max_value;
   return value;
 }
 
@@ -229,8 +267,7 @@ float readNormalizedSensor(int index) {
 
   float normalized = 0.0f;
   if (max_value > min_value + 1.0f) {
-    normalized =
-        (static_cast<float>(raw) - min_value) / (max_value - min_value);
+    normalized = (static_cast<float>(raw) - min_value) / (max_value - min_value);
   }
 
   normalized = clampFloat(normalized, 0.0f, 1.0f);
@@ -250,12 +287,8 @@ void calibrateSensors() {
   while (millis() - start_time < SENSOR_CALIBRATION_MS) {
     for (int i = 0; i < SENSOR_COUNT; ++i) {
       int raw = analogRead(SENSOR_PINS[i]);
-      if (raw < sensor_min_values[i]) {
-        sensor_min_values[i] = static_cast<float>(raw);
-      }
-      if (raw > sensor_max_values[i]) {
-        sensor_max_values[i] = static_cast<float>(raw);
-      }
+      if (raw < sensor_min_values[i]) sensor_min_values[i] = static_cast<float>(raw);
+      if (raw > sensor_max_values[i]) sensor_max_values[i] = static_cast<float>(raw);
     }
     delay(2);
   }
@@ -269,14 +302,12 @@ void calibrateSensors() {
 
 int readActiveSensors(float sensor_values[], int active_sensor_indices[]) {
   int active_count = 0;
-
   for (int i = 0; i < SENSOR_COUNT; ++i) {
     sensor_values[i] = readNormalizedSensor(i);
     if (sensor_values[i] >= SENSOR_ACTIVE_THRESHOLD) {
       active_sensor_indices[active_count++] = i;
     }
   }
-
   return active_count;
 }
 
@@ -285,8 +316,12 @@ void moveOmni(float x, float y, float w) {
   float motor_y = y * MOTOR_LINEAR_SCALE;
   float motor_w = w * MOTOR_ROTATION_SCALE;
 
+  // 運動学の行列計算 (前方Y軸、右方X軸)
+  // speed_1: 0時(12時)の位置のホイール
   float speed_1 = -motor_x + motor_w;
+  // speed_2: 8時の位置(210度)のホイール
   float speed_2 = 0.5f * motor_x - 0.866f * motor_y + motor_w;
+  // speed_3: 4時の位置(330度)のホイール
   float speed_3 = 0.5f * motor_x + 0.866f * motor_y + motor_w;
 
   stepper_1.setSpeed(speed_1);
@@ -305,21 +340,21 @@ void setup() {
   pinMode(START_BUTTON_PIN, INPUT_PULLUP);
 
   stepper_1.setMaxSpeed(4000);
-  stepper_1.setAcceleration(2000);
+  // stepper_1.setAcceleration(2000);
   stepper_2.setMaxSpeed(4000);
-  stepper_2.setAcceleration(2000);
+  // stepper_2.setAcceleration(2000);
   stepper_3.setMaxSpeed(4000);
-  stepper_3.setAcceleration(2000);
+  // stepper_3.setAcceleration(2000);
 
   stopMotors();
-
-  calibrateSensors();
+ 
 
   Serial.println(F("Press the start button to begin."));
   while (digitalRead(START_BUTTON_PIN) == HIGH) {
     stopMotors();
     delay(10);
   }
+  calibrateSensors();
   delay(50);
   while (digitalRead(START_BUTTON_PIN) == LOW) {
     delay(10);
@@ -327,19 +362,19 @@ void setup() {
 
   last_control_ms = millis();
   last_serial_ms = millis();
-
   Serial.println(F("Line trace controller ready"));
 }
 
 void loop() {
   unsigned long now_ms = millis();
+  
+  // 100ms周期の制御ループ
   while (now_ms - last_control_ms >= 100) {
     float sensor_values[SENSOR_COUNT];
     int active_sensor_indices[SENSOR_COUNT];
     int active_count = readActiveSensors(sensor_values, active_sensor_indices);
 
-    ControllerOutput output =
-        robot.update(active_sensor_indices, active_count, DT_SECONDS);
+    ControllerOutput output = robot.update(active_sensor_indices, active_count, DT_SECONDS);
 
     moveOmni(output.v_local.x, output.v_local.y, output.omega);
 
@@ -347,18 +382,15 @@ void loop() {
       Serial.println(F("FORCE LEFT!"));
     }
 
-    if (output.excess_err != 0.0f) {
-      Serial.print(F("I-Control: "));
-      Serial.println(output.err_integral, 1);
-    }
-
     last_control_ms += 100;
   }
 
+  // ステッピングモーターのパルス出力（可能な限りループを回す）
   stepper_1.runSpeed();
   stepper_2.runSpeed();
   stepper_3.runSpeed();
 
+  // デバッグ用出力
   if (now_ms - last_serial_ms >= 100) {
     float sensor_values[SENSOR_COUNT];
     int active_sensor_indices[SENSOR_COUNT];
