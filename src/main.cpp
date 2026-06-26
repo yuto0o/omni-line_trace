@@ -148,12 +148,12 @@ void loop()
     bool is_active = (norm_val >= SENSOR_THRESHOLDS[i]);
 
     Serial.print(F("S"));
-    Serial.print(i + 1);
+    Serial.print(i );
     Serial.print(F("_Norm:"));
     Serial.print(norm_val, 2);
     Serial.print(F(","));
     Serial.print(F("S"));
-    Serial.print(i + 1);
+    Serial.print(i );
     Serial.print(F("_Active:"));
     Serial.print(is_active ? 1.0f : 0.0f);
 
@@ -180,3 +180,47 @@ void loop()
 
   delay(50); // 20Hzの周期で画面を更新
 }
+
+
+// #include <Arduino.h>
+
+// const int SENSOR_PINS[] = {A0, A1, A2, A3, A4, A5};
+// const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
+
+// void setup() {
+//   // 通信速度を115200に設定
+//   Serial.begin(115200);
+
+//   // センサーピンの初期化
+//   for (int i = 0; i < SENSOR_COUNT; ++i) {
+//     pinMode(SENSOR_PINS[i], INPUT);
+//   }
+  
+//   Serial.println(F("Raw Sensor Value Test Started."));
+//   Serial.println(F("S1(60), S2(0), S3(300), S4(240), S5(180), S6(120)"));
+//   delay(1000);
+// }
+
+// void loop() {
+//   // シリアルプロッタで複数のグラフを同時に描画するためのフォーマットで出力します
+//   for (int i = 0; i < SENSOR_COUNT; ++i) {
+//     int raw_val = analogRead(SENSOR_PINS[i]);
+    
+//     // "S1:1023" のような形式で出力
+//     Serial.print(F("S")); 
+//     Serial.print(i ); 
+//     Serial.print(F(":"));
+//     Serial.print(raw_val);
+    
+//     // 最後のセンサー以外はカンマとスペースを追加
+//     if (i < SENSOR_COUNT - 1) {
+//       Serial.print(F(", "));
+//     }
+//   }
+//   // 最後に改行
+//   Serial.println();
+
+//   // 更新頻度の調整 (50ms = 20Hz)
+//   // 値の動きが速すぎて見づらい場合は、この値を100や200に増やしてください
+//   delay(50);
+// }
