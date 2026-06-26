@@ -22,12 +22,14 @@ namespace
   const float WHEEL_DISTANCE = 120.0f;
   const float LINE_WIDTH = 20.0f;
 
+  // ホイール径48mm
   const float WHEEL_DIAMETER = 48.0f;
 
   // ★ 注意: ドライバのマイクロステップ設定に合わせて変更してください
   // (例: フル=200, 1/8=1600, 1/16=3200)
   const float STEPS_PER_REV = 800.0f;
 
+  // mm/s を steps/s に変換するためのスケール
   const float MOTOR_LINEAR_SCALE = STEPS_PER_REV / (PI * WHEEL_DIAMETER);
   const float MOTOR_ROTATION_SCALE = WHEEL_DISTANCE * MOTOR_LINEAR_SCALE;
 
@@ -35,18 +37,23 @@ namespace
   const float MAX_SPEED = 100.0f;
   const float MIN_SPEED = 40.0f;
 
+  // 追従制御用PID
   const float KP = 0.7f;
   const float KI = 0.12f;
   const float KD = 0.0f;
   const float I_THRESHOLD = 0.0f;
 
+  // 減速制御用PID (絶対ズレ量に対するPID)
   const float SPEED_KP = 0.05f;
   const float SPEED_KI = 0.0f;
   const float SPEED_KD = 0.02f;
 
+  // 制御周期10ms (100Hz)
   const float DT_SECONDS = 0.01f;
+  //  自転の角速度(rad/s) (正の値で左回転)
   const float SPIN_OMEGA = 1.5f;
   const float HEADING_BLEND = 0.249f;
+  // ラインの外に出たら120度で旋回してラインを探す
   const float FORCE_LEFT_SPEED = 2.0943951f;
 
   const int LOST_THRESHOLD_STEPS = 33;
@@ -56,6 +63,7 @@ namespace
 
   const float LINE_DEG_TO_RAD = PI / 180.0f;
 
+  // 　センサー位置
   const float SENSOR_ANGLES_DEG[] = {60.0f, 0.0f, 300.0f, 240.0f, 180.0f, 120.0f};
 
   AccelStepper stepper_1(AccelStepper::DRIVER, STEP_1, DIR_1);
@@ -98,8 +106,9 @@ namespace
     ControllerOutput update(const int active_sensor_indices[], int active_count,
                             float dt_seconds)
     {
+      // 1. 記憶の逆回転
       rotateMemory(-SPIN_OMEGA * dt_seconds);
-
+      // 2. センサー情報の処理
       Vec2 active_positions[SENSOR_COUNT];
       int active_position_count = 0;
       bool front_updated = false;
@@ -129,7 +138,7 @@ namespace
       {
         ++front_lost_steps;
       }
-
+      // 3. 進行方向の更新
       Vec2 target_heading = subtract(latest_front_local, latest_back_local);
       if (length(target_heading) > 0.001f)
       {
@@ -148,6 +157,7 @@ namespace
                                       scale(target_heading, HEADING_BLEND)));
       }
 
+        // 4. 横ズレに対するPID制御
       Vec2 lateral_dir{-local_heading.y, local_heading.x};
 
       float err_val = prev_err;
@@ -189,7 +199,7 @@ namespace
 
       float correction_speed =
           (KP * err_val) + (KI * err_integral) + (KD * d_err_val);
-
+      // 5. 減速のPID制御
       float abs_err = fabsf(err_val);
       abs_err_integral += abs_err * dt_seconds;
       abs_err_integral = clampFloat(abs_err_integral, 0.0f, 1000.0f);
@@ -381,11 +391,11 @@ void loop()
 
     last_control_ms += 10;
   }
-
+  // 速度更新
   stepper_1.runSpeed();
   stepper_2.runSpeed();
   stepper_3.runSpeed();
-
+  // デバッグ用出力
   if (now_ms - last_serial_ms >= 500)
   {
     Serial.print(F("Spd="));
