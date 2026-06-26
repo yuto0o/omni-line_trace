@@ -1,193 +1,182 @@
 #include <Arduino.h>
 
-// put function declarations here:
-// int myFunction(int, int);
+namespace
+{
 
-// void setup() {
-//   // put your setup code here, to run once:
-//   int result = myFunction(2, 3);
-// }
+  const int SENSOR_PINS[] = {A0, A1, A2, A3, A4, A5};
+  const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
+  const int START_BUTTON_PIN = 2;
 
-// void loop() {
-//   // put your main code here, to run repeatedly:
-// }
+  // 明るいほど値が高く、ラインが黒色（暗い）ため、黒で反応させる場合はfalse
+  const bool SENSOR_BLACK_HIGH = false;
 
-// // put function definitions here:
-// int myFunction(int x, int y) {
-//   return x + y;
-// }
+  // ★ ここで各センサーの閾値を個別に調整します (S1〜S6の順)
+  // シリアルモニターで Normalized の値を確認しながら、0.0〜1.0 の間で調整してください。
+  const float SENSOR_THRESHOLDS[SENSOR_COUNT] = {
+      0.5f, // S1 (60°)
+      0.5f, // S2 (0° / 前方)
+      0.5f, // S3 (300°)
+      0.5f, // S4 (240°)
+      0.5f, // S5 (180° / 後方)
+      0.5f  // S6 (120°)
+  };
 
-// #define TEST 6
-// void setup() {
-//     // put your setup code here, to run once:
-//     pinMode(TEST, OUTPUT);
-// }
+  const float SENSOR_CALIBRATION_MS = 2000.0f; // 調整しやすいように2秒に延長
 
-// void loop() {
-//     // put your main code here, to run repeatedly:
-//     digitalWrite(TEST, HIGH);
-//     delay(1000);
-//     digitalWrite(TEST, LOW);
-//     delay(1000);
-// }
-// #include <Arduino.h>
+  float sensor_min_values[SENSOR_COUNT];
+  float sensor_max_values[SENSOR_COUNT];
 
-// #include <Servo.h>
-// // サーボモーター用の標準設計図（ライブラリ）を読み込む
+  // 値のクリッピング関数
+  float clampFloat(float value, float min_value, float max_value)
+  {
+    if (value < min_value)
+      return min_value;
+    if (value > max_value)
+      return max_value;
+    return value;
+  }
 
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
+  // センサー値を 0.0 〜 1.0 に正規化して読み取る
+  float readNormalizedSensor(int index, int &raw_out)
+  {
+    raw_out = analogRead(SENSOR_PINS[index]);
+    float min_value = sensor_min_values[index];
+    float max_value = sensor_max_values[index];
 
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-
-// void setup() {
-//     // 起動時に1回だけ実行される設定
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     myServo.write(0); // まず0度の位置に動かす
-//     delay(1000);      // 最初の位置につくまで1秒（1000ミリ秒）待つ
-// }
-
-// void loop() {
-//     // ずっと繰り返されるメインの処理
-
-//     // 0度から180度まで、1度ずつ角度を増やしながら動かす
-//     for (int angle = 0; angle <= 180; angle += 1) {
-//         myServo.write(angle); // 指定した角度へ動かす
-//         // delay(15);            // モーターが物理的に動くための時間を少し待つ
-//     }
-
-//     // 180度から0度まで、1度ずつ角度を減らしながら戻す
-//     for (int angle = 180; angle >= 0; angle -= 1) {
-//         myServo.write(angle);
-//         // delay(15);
-//     }
-// }
-// #define LED_PIN 6
-// #define MEASURE_CYCLE 100
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
-
-// void setup() {
-//     pinMode(LED_PIN, OUTPUT);
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     //     myServo.write(0); // まず0度の位置に動かす
-//     Serial.begin(9600); // 9600という速度でパソコンと通信を開始
-// }
-
-// void loop() {
-//     // 1. アナログ値を1回だけ読み取って、整数型(int)の変数「sensorValue」に入れる
-//     int sensorValue = analogRead(A0);
-
-//     // 2. 変数の中身をパソコンに送信して表示する
-//     Serial.println(sensorValue);
-
-//     // 3. 同じ変数をif文の判定に使う
-//     if (sensorValue > 90) {
-//         digitalWrite(LED_PIN, LOW); // LEDを消灯
-//         myServo.write(180);         // 指定した角度へ動かす
-//     } else {
-//         digitalWrite(LED_PIN, HIGH); // LEDを点灯
-//         myServo.write(0);            // 0度の位置に動かす
-//     }
-
-//     delay(MEASURE_CYCLE); // 測定間隔（重複していたので1つにまとめました）
-// }
-
-// これ以降がサーボです
-// #define LED_PIN 6
-// #define MEASURE_CYCLE 100
-// const int servoPin = 9; // サーボを繋いだピン番号（D9）
-// Servo myServo; // サーボを操縦するための「リモコン」を準備する（実体化）
-
-// void setup() {
-//     pinMode(LED_PIN, OUTPUT);
-//     myServo.attach(servoPin); // 「このリモコンはD9ピンのサーボ用だよ」と紐づける
-
-//     //     myServo.write(0); // まず0度の位置に動かす
-//     Serial.begin(9600); // 9600という速度でパソコンと通信を開始
-// }
-
-// void loop() {
-//     // 1. アナログ値を1回だけ読み取って、整数型(int)の変数「sensorValue」に入れる
-//     int sensorValue = analogRead(A0);
-
-//     // 2. 変数の中身をパソコンに送信して表示する
-//     Serial.println(sensorValue);
-
-//     // 3. 同じ変数をif文の判定に使う
-//     if (sensorValue > 90) {
-//         digitalWrite(LED_PIN, LOW); // LEDを消灯
-//         myServo.write(180);         // 指定した角度へ動かす
-//     } else {
-//         digitalWrite(LED_PIN, HIGH); // LEDを点灯
-//         myServo.write(0);            // 0度の位置に動かす
-//     }
-
-//     delay(MEASURE_CYCLE); // 測定間隔（重複していたので1つにまとめました）
-// }
-
-// ここから音声
-#include "test_LED_servo.h" // 作成した別ファイルを読み込む
-#include <Arduino.h>
-#include <Servo.h>
-
-Servo myServo;
-const int servoPin = 9;
-#define LED_PIN 3
-#define GREEN_PIN 5
-#define BLUE_PIN 6
-const int leds[] = {LED_PIN, GREEN_PIN, BLUE_PIN};
-
-void test_pin_and_servo() {
-    for (size_t i = 0; i < 5; i++) {
-        for (int pin : leds) {
-            digitalWrite(pin, HIGH);
-            delay(100);
-            digitalWrite(pin, LOW);
-        };
+    float normalized = 0.0f;
+    if (max_value > min_value + 1.0f)
+    {
+      normalized = (static_cast<float>(raw_out) - min_value) / (max_value - min_value);
     }
 
-    for (int pin : leds) {
-        digitalWrite(pin, HIGH);
+    normalized = clampFloat(normalized, 0.0f, 1.0f);
+    if (!SENSOR_BLACK_HIGH)
+    {
+      normalized = 1.0f - normalized; // 黒で1.0に近づくように反転
     }
-    delay(1000);
+    return normalized;
+  }
 
-    for (int pin : leds) {
-        digitalWrite(pin, LOW);
-    }
-    for (int angle = 0; angle <= 180; angle += 60) {
-        myServo.write(angle); // 指定した角度へ動かす
-        delay(200);           // モーターが物理的に動くための時間を少し待つ
-    }
-};
-void setup() {
-    myServo.attach(servoPin);
-
-    // test_pin_and_servo();
-    // delay(500);
-    while (run_startup_test() == false) {
+  void calibrateSensors()
+  {
+    for (int i = 0; i < SENSOR_COUNT; ++i)
+    {
+      sensor_min_values[i] = 1023.0f;
+      sensor_max_values[i] = 0.0f;
     }
 
-    myServo.write(90); // 最初は真ん中（90度）で待機
+    unsigned long start_time = millis();
+    while (millis() - start_time < SENSOR_CALIBRATION_MS)
+    {
+      for (int i = 0; i < SENSOR_COUNT; ++i)
+      {
+        int raw = analogRead(SENSOR_PINS[i]);
+        if (raw < sensor_min_values[i])
+          sensor_min_values[i] = static_cast<float>(raw);
+        if (raw > sensor_max_values[i])
+          sensor_max_values[i] = static_cast<float>(raw);
+      }
+      delay(2);
+    }
 
-    // パソコンとの通信を開始（スピードは 9600）
-    Serial.begin(9600);
+    // 極端な値を防ぐためのセーフティ
+    for (int i = 0; i < SENSOR_COUNT; ++i)
+    {
+      if (sensor_max_values[i] < sensor_min_values[i] + 50.0f)
+      {
+        sensor_max_values[i] = sensor_min_values[i] + 50.0f;
+      }
+    }
+  }
+
+} // namespace
+
+void setup()
+{
+  Serial.begin(115200);
+
+  for (int i = 0; i < SENSOR_COUNT; ++i)
+  {
+    pinMode(SENSOR_PINS[i], INPUT);
+  }
+  pinMode(START_BUTTON_PIN, INPUT_PULLUP);
+
+  Serial.println(F("========================================"));
+  Serial.println(F("フォトリフレクタ 個別閾値テストファームウェア"));
+  Serial.println(F("========================================"));
+  Serial.println(F("ボタンを押すとキャリブレーションを開始します。"));
+  Serial.println(F("ロボットをライン上で左右に動かして、すべてのセンサーに白と黒を読ませてください。"));
+
+  while (digitalRead(START_BUTTON_PIN) == HIGH)
+  {
+    delay(10);
+  }
+  delay(50);
+  while (digitalRead(START_BUTTON_PIN) == LOW)
+  {
+    delay(10);
+  }
+
+  Serial.println(F("キャリブレーション中... (2秒間)"));
+  calibrateSensors();
+  Serial.println(F("キャリブレーション完了。データ出力を開始します。\n"));
+
+  // キャリブレーション結果の表示
+  for (int i = 0; i < SENSOR_COUNT; ++i)
+  {
+    Serial.print(F("Sensor S"));
+    Serial.print(i + 1);
+    Serial.print(F(" -> Min: "));
+    Serial.print(sensor_min_values[i], 0);
+    Serial.print(F(", Max: "));
+    Serial.println(sensor_max_values[i], 0);
+  }
+  Serial.println(F("\nシリアルプロッタ用にフォーマットされた出力（Raw, Normalized, Active）を開始します。"));
+  delay(2000);
 }
 
-void loop() {
-    // パソコンからデータが届いているか確認
-    if (Serial.available() > 0) {
-        // 届いたデータを1文字読み込む
-        char command = Serial.read();
-        Serial.println(command); // 受け取った文字をパソコンに表示（確認用）);
-        // 文字に応じてサーボの角度を変える
-        if (command == 'R') {
-            myServo.write(0); // 右へ
-        } else if (command == 'L') {
-            myServo.write(180); // 左へ
-        } else if (command == 'C') {
-            myServo.write(90); // 中央へ（確認用）
-        }
-    }
+void loop()
+{
+  // シリアルプロッタ (Serial Plotter) で見やすいフォーマットで出力
+  // 以下のコメントアウトを切り替えることで、シリアルモニター用とプロッタ用を変更できます。
+
+  // --- パターンA: シリアルプロッタ用 (グラフで重ねて見たい場合) ---
+  for (int i = 0; i < SENSOR_COUNT; ++i)
+  {
+    int raw_val = 0;
+    float norm_val = readNormalizedSensor(i, raw_val);
+    bool is_active = (norm_val >= SENSOR_THRESHOLDS[i]);
+
+    Serial.print(F("S"));
+    Serial.print(i + 1);
+    Serial.print(F("_Norm:"));
+    Serial.print(norm_val, 2);
+    Serial.print(F(","));
+    Serial.print(F("S"));
+    Serial.print(i + 1);
+    Serial.print(F("_Active:"));
+    Serial.print(is_active ? 1.0f : 0.0f);
+
+    if (i < SENSOR_COUNT - 1)
+      Serial.print(F(","));
+  }
+  Serial.println();
+
+  /*
+  // --- パターンB: シリアルモニター用 (数値をじっくりテキストで見たい場合) ---
+  for (int i = 0; i < SENSOR_COUNT; ++i) {
+    int raw_val = 0;
+    float norm_val = readNormalizedSensor(i, raw_val);
+    bool is_active = (norm_val >= SENSOR_THRESHOLDS[i]);
+
+    Serial.print(F("S")); Serial.print(i + 1);
+    Serial.print(F("[Raw:")); Serial.print(raw_val);
+    Serial.print(F(", Norm:")); Serial.print(norm_val, 2);
+    Serial.print(F(" -> ")); Serial.print(is_active ? F("BLACK(1)") : F("WHITE(0)"));
+    Serial.print(F("]  "));
+  }
+  Serial.println();
+  */
+
+  delay(50); // 20Hzの周期で画面を更新
 }
