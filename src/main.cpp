@@ -51,17 +51,9 @@ namespace
 
   const int LOST_THRESHOLD_STEPS = 33;
 
-  // ★変更点: 各センサー個別の閾値設定 (S1, S2, S3, S4, S5, S6の順)
-  const float SENSOR_THRESHOLDS[SENSOR_COUNT] = {
-      0.5f, // S1 (60°)
-      0.5f, // S2 (0°/前方)
-      0.5f, // S3 (300°)
-      0.5f, // S4 (240°)
-      0.5f, // S5 (180°/後方)
-      0.5f  // S6 (120°)
-  };
+  // ★変更点: 生のA/D値用の固定閾値
+  const int SENSOR_RAW_THRESHOLD = 500;
 
-  const float SENSOR_CALIBRATION_MS = 1500.0f;
   const float LINE_DEG_TO_RAD = PI / 180.0f;
 
   const float SENSOR_ANGLES_DEG[] = {60.0f, 0.0f, 300.0f, 240.0f, 180.0f, 120.0f};
@@ -85,9 +77,6 @@ namespace
     float err_integral;
     float dynamic_speed;
   };
-
-  float sensor_min_values[SENSOR_COUNT];
-  float sensor_max_values[SENSOR_COUNT];
 
   float clampFloat(float value, float min_value, float max_value)
   {
@@ -292,67 +281,32 @@ namespace
     stepper_3.setSpeed(0.0f);
   }
 
-  float readNormalizedSensor(int index)
-  {
-    int raw = analogRead(SENSOR_PINS[index]);
-    float min_value = sensor_min_values[index];
-    float max_value = sensor_max_values[index];
-
-    float normalized = 0.0f;
-    if (max_value > min_value + 1.0f)
-    {
-      normalized = (static_cast<float>(raw) - min_value) / (max_value - min_value);
-    }
-
-    normalized = clampFloat(normalized, 0.0f, 1.0f);
-    if (!SENSOR_BLACK_HIGH)
-    {
-      normalized = 1.0f - normalized;
-    }
-    return normalized;
-  }
-
-  void calibrateSensors()
-  {
-    for (int i = 0; i < SENSOR_COUNT; ++i)
-    {
-      sensor_min_values[i] = 1023.0f;
-      sensor_max_values[i] = 0.0f;
-    }
-
-    unsigned long start_time = millis();
-    while (millis() - start_time < SENSOR_CALIBRATION_MS)
-    {
-      for (int i = 0; i < SENSOR_COUNT; ++i)
-      {
-        int raw = analogRead(SENSOR_PINS[i]);
-        if (raw < sensor_min_values[i])
-          sensor_min_values[i] = static_cast<float>(raw);
-        if (raw > sensor_max_values[i])
-          sensor_max_values[i] = static_cast<float>(raw);
-      }
-      delay(2);
-    }
-
-    for (int i = 0; i < SENSOR_COUNT; ++i)
-    {
-      if (sensor_max_values[i] < sensor_min_values[i] + 50.0f)
-      {
-        sensor_max_values[i] = sensor_min_values[i] + 50.0f;
-      }
-    }
-  }
-
   int readActiveSensors(float sensor_values[], int active_sensor_indices[])
   {
     int active_count = 0;
     for (int i = 0; i < SENSOR_COUNT; ++i)
     {
-      sensor_values[i] = readNormalizedSensor(i);
-      // ★変更点: 各センサー個別の閾値を参照する
-      if (sensor_values[i] >= SENSOR_THRESHOLDS[i])
+      int raw = analogRead(SENSOR_PINS[i]);
+      bool is_active = false;
+      
+      // SENSOR_BLACK_HIGHがfalseの場合、黒色で値が下がるため、閾値以下の時に反応とみなす
+      if (SENSOR_BLACK_HIGH)
       {
+        is_active = (raw >= SENSOR_RAW_THRESHOLD);
+      }
+      else
+      {
+        is_active = (raw <= SENSOR_RAW_THRESHOLD);
+      }
+
+      if (is_active)
+      {
+        sensor_values[i] = 1.0f; // 互換性のため1.0を入れておく
         active_sensor_indices[active_count++] = i;
+      }
+      else
+      {
+        sensor_values[i] = 0.0f;
       }
     }
     return active_count;
@@ -395,21 +349,7 @@ void setup()
 
   stopMotors();
 
-  Serial.println(F("1. Press button to CALIBRATE."));
-  while (digitalRead(START_BUTTON_PIN) == HIGH)
-  {
-    delay(10);
-  }
-  delay(50);
-  while (digitalRead(START_BUTTON_PIN) == LOW)
-  {
-    delay(10);
-  }
-
-  Serial.println(F("Calibrating... Move robot over the black line for 1.5s!"));
-  calibrateSensors();
-
-  Serial.println(F("2. Calibration done. Press button again to RUN."));
+  Serial.println(F("Press button to START RUN."));
   while (digitalRead(START_BUTTON_PIN) == HIGH)
   {
     delay(10);
