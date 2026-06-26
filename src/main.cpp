@@ -47,6 +47,8 @@ namespace
     if (max_value > min_value + 1.0f)
     {
       normalized = (static_cast<float>(raw_out) - min_value) / (max_value - min_value);
+      // Build a dynamic string (don't use F() macro with concatenation)
+      // Serial.println(String("Raw: ") + String(raw_out) + ", Min: " + String(min_value) + ", Max: " + String(max_value) + ", Normalized: " + String(normalized));
     }
 
     normalized = clampFloat(normalized, 0.0f, 1.0f);
@@ -125,7 +127,7 @@ void setup()
   for (int i = 0; i < SENSOR_COUNT; ++i)
   {
     Serial.print(F("Sensor S"));
-    Serial.print(i + 1);
+    Serial.print(i );
     Serial.print(F(" -> Min: "));
     Serial.print(sensor_min_values[i], 0);
     Serial.print(F(", Max: "));
