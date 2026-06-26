@@ -14,22 +14,20 @@ namespace
   const int SENSOR_PINS[] = {A0, A1, A2, A3, A4, A5};
   const int SENSOR_COUNT = sizeof(SENSOR_PINS) / sizeof(SENSOR_PINS[0]);
   const int START_BUTTON_PIN = 2;
-
   // 明るいほど値が高く、ラインが黒色（暗い）ため、黒で反応させる場合はfalse
   const bool SENSOR_BLACK_HIGH = false;
 
   // --- 機体パラメータ ---
-  const float SENSOR_RADIUS = 70.0f;   // センサーの配置半径 (mm)
-  const float WHEEL_DISTANCE = 120.0f; // オムニホイールの中心からの距離 (mm)
+  const float SENSOR_RADIUS = 70.0f;
+  const float WHEEL_DISTANCE = 120.0f;
   const float LINE_WIDTH = 20.0f;
 
-  // ★ホイール径48mmの適用
   const float WHEEL_DIAMETER = 48.0f;
-  // モーター1回転あたりのステップ数 (ドライバのマイクロステップ設定に依存。A4988の16分割なら 200 * 16 = 3200)
-  // 実機のドライバ設定に合わせて変更してください。
-  const float STEPS_PER_REV = 200.0f;
 
-  // mm/s を steps/s に変換するためのスケール
+  // ★ 注意: ドライバのマイクロステップ設定に合わせて変更してください
+  // (例: フル=200, 1/8=1600, 1/16=3200)
+  const float STEPS_PER_REV = 3200.0f;
+
   const float MOTOR_LINEAR_SCALE = STEPS_PER_REV / (PI * WHEEL_DIAMETER);
   const float MOTOR_ROTATION_SCALE = WHEEL_DISTANCE * MOTOR_LINEAR_SCALE;
 
@@ -37,30 +35,35 @@ namespace
   const float MAX_SPEED = 100.0f;
   const float MIN_SPEED = 40.0f;
 
-  // 追従制御用PID
   const float KP = 0.7f;
   const float KI = 0.12f;
   const float KD = 0.0f;
   const float I_THRESHOLD = 0.0f;
 
-  // 減速制御用PID (絶対ズレ量に対するPID)
   const float SPEED_KP = 0.05f;
   const float SPEED_KI = 0.0f;
   const float SPEED_KD = 0.02f;
 
-  // 制御周期10ms (100Hz)
   const float DT_SECONDS = 0.01f;
   const float SPIN_OMEGA = 3.0f;
   const float HEADING_BLEND = 0.249f;
-  const float FORCE_LEFT_SPEED = 2.0943951f; // 120度
+  const float FORCE_LEFT_SPEED = 2.0943951f;
 
   const int LOST_THRESHOLD_STEPS = 33;
 
-  const float SENSOR_ACTIVE_THRESHOLD = 0.5f;
+  // ★変更点: 各センサー個別の閾値設定 (S1, S2, S3, S4, S5, S6の順)
+  const float SENSOR_THRESHOLDS[SENSOR_COUNT] = {
+      0.5f, // S1 (60°)
+      0.5f, // S2 (0°/前方)
+      0.5f, // S3 (300°)
+      0.5f, // S4 (240°)
+      0.5f, // S5 (180°/後方)
+      0.5f  // S6 (120°)
+  };
+
   const float SENSOR_CALIBRATION_MS = 1500.0f;
   const float LINE_DEG_TO_RAD = PI / 180.0f;
 
-  // センサーの配置角度 (実機依存)
   const float SENSOR_ANGLES_DEG[] = {60.0f, 0.0f, 300.0f, 240.0f, 180.0f, 120.0f};
 
   AccelStepper stepper_1(AccelStepper::DRIVER, STEP_1, DIR_1);
@@ -106,10 +109,8 @@ namespace
     ControllerOutput update(const int active_sensor_indices[], int active_count,
                             float dt_seconds)
     {
-      // 1. 記憶の逆回転
       rotateMemory(-SPIN_OMEGA * dt_seconds);
 
-      // 2. センサー情報の処理
       Vec2 active_positions[SENSOR_COUNT];
       int active_position_count = 0;
       bool front_updated = false;
@@ -140,7 +141,6 @@ namespace
         ++front_lost_steps;
       }
 
-      // 3. 進行方向の更新
       Vec2 target_heading = subtract(latest_front_local, latest_back_local);
       if (length(target_heading) > 0.001f)
       {
@@ -159,7 +159,6 @@ namespace
                                       scale(target_heading, HEADING_BLEND)));
       }
 
-      // 4. 横ズレに対するPID制御
       Vec2 lateral_dir{-local_heading.y, local_heading.x};
 
       float err_val = prev_err;
@@ -202,7 +201,6 @@ namespace
       float correction_speed =
           (KP * err_val) + (KI * err_integral) + (KD * d_err_val);
 
-      // 5. 減速のPID制御
       float abs_err = fabsf(err_val);
       abs_err_integral += abs_err * dt_seconds;
       abs_err_integral = clampFloat(abs_err_integral, 0.0f, 1000.0f);
@@ -265,7 +263,8 @@ namespace
     static Vec2 sensorPosition(int index)
     {
       float angle_rad = SENSOR_ANGLES_DEG[index] * LINE_DEG_TO_RAD;
-      return Vec2{(float)(SENSOR_RADIUS * cosf(angle_rad)), (float)(SENSOR_RADIUS * sinf(angle_rad))};
+      return Vec2{static_cast<float>(SENSOR_RADIUS * cosf(angle_rad)),
+                  static_cast<float>(SENSOR_RADIUS * sinf(angle_rad))};
     }
 
     void rotateMemory(float angle_rad)
@@ -350,7 +349,8 @@ namespace
     for (int i = 0; i < SENSOR_COUNT; ++i)
     {
       sensor_values[i] = readNormalizedSensor(i);
-      if (sensor_values[i] >= SENSOR_ACTIVE_THRESHOLD)
+      // ★変更点: 各センサー個別の閾値を参照する
+      if (sensor_values[i] >= SENSOR_THRESHOLDS[i])
       {
         active_sensor_indices[active_count++] = i;
       }
@@ -364,7 +364,6 @@ namespace
     float motor_y = y * MOTOR_LINEAR_SCALE;
     float motor_w = w * MOTOR_ROTATION_SCALE;
 
-    // ★変更点: Pythonの配列順(60度, 180度, 300度)に合わせた正確な運動学変換
     float speed_1 = -0.866025f * motor_x + 0.5f * motor_y + motor_w;
     float speed_2 = -motor_y + motor_w;
     float speed_3 = 0.866025f * motor_x + 0.5f * motor_y + motor_w;
@@ -439,12 +438,10 @@ void loop()
     last_control_ms += 10;
   }
 
-  // 非同期ステッピングモーター更新
   stepper_1.runSpeed();
   stepper_2.runSpeed();
   stepper_3.runSpeed();
 
-  // デバッグ用出力 (本番走行時はコメントアウトを推奨)
   if (now_ms - last_serial_ms >= 500)
   {
     Serial.print(F("Spd="));
