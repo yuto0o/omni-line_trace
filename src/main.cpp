@@ -26,7 +26,7 @@ namespace
 
   // ★ 注意: ドライバのマイクロステップ設定に合わせて変更してください
   // (例: フル=200, 1/8=1600, 1/16=3200)
-  const float STEPS_PER_REV = 3200.0f;
+  const float STEPS_PER_REV = 800.0f;
 
   const float MOTOR_LINEAR_SCALE = STEPS_PER_REV / (PI * WHEEL_DIAMETER);
   const float MOTOR_ROTATION_SCALE = WHEEL_DISTANCE * MOTOR_LINEAR_SCALE;
@@ -45,7 +45,7 @@ namespace
   const float SPEED_KD = 0.02f;
 
   const float DT_SECONDS = 0.01f;
-  const float SPIN_OMEGA = 3.0f;
+  const float SPIN_OMEGA = 1.5f;
   const float HEADING_BLEND = 0.249f;
   const float FORCE_LEFT_SPEED = 2.0943951f;
 
