@@ -364,9 +364,13 @@ namespace
     float motor_y = y * MOTOR_LINEAR_SCALE;
     float motor_w = w * MOTOR_ROTATION_SCALE;
 
-    float speed_1 = -0.866025f * motor_x + 0.5f * motor_y + motor_w;
-    float speed_2 = -motor_y + motor_w;
-    float speed_3 = 0.866025f * motor_x + 0.5f * motor_y + motor_w;
+    // ★モーターの配置角度変更による修正点:
+    // モーター1 (90度): -sin(90)*x + cos(90)*y + w -> -x + w
+    // モーター2 (-30度): -sin(-30)*x + cos(-30)*y + w -> 0.5*x + 0.866*y + w
+    // モーター3 (210度): -sin(210)*x + cos(210)*y + w -> 0.5*x - 0.866*y + w
+    float speed_1 = -motor_x + motor_w;
+    float speed_2 = 0.5f * motor_x + 0.866025f * motor_y + motor_w;
+    float speed_3 = 0.5f * motor_x - 0.866025f * motor_y + motor_w;
 
     stepper_1.setSpeed(speed_1);
     stepper_2.setSpeed(speed_2);
